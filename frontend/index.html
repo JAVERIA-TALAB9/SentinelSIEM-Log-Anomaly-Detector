@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SentinelSIEM</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = { theme: { extend: {
+  colors: { ink: '#080D18', panel: '#0D1525', edge: '#1C2A42', neon: '#3DFFA0' },
+  fontFamily: { sans: ['"IBM Plex Sans"', 'sans-serif'], mono: ['"IBM Plex Mono"', 'monospace'] } } } };
+</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lucide@0.383.0/dist/umd/lucide.min.js"></script>
+<style>
+  body { background: #080D18; color: #D6E2F5; }
+  .card { background: rgba(13, 21, 37, .75); border: 1px solid #1C2A42; border-radius: 12px; }
+  .collapsed { width: 4rem !important; }
+  .collapsed .lbl { display: none; }
+  :focus-visible { outline: 2px solid #22D3EE; outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body class="font-sans min-h-screen">
+<div class="flex flex-col md:flex-row min-h-screen">
+
+  <aside id="sidebar" class="w-full md:w-56 shrink-0 bg-panel border-b md:border-b-0 md:border-r border-edge p-4 flex md:flex-col gap-4 transition-all">
+    <div class="flex items-center gap-2 min-w-0">
+      <i data-lucide="shield" class="w-5 h-5 text-neon shrink-0"></i>
+      <span class="lbl font-semibold tracking-tight">SentinelSIEM</span>
+      <button id="toggleNav" class="ml-auto p-1 rounded hover:bg-edge" aria-label="Collapse sidebar">
+        <i data-lucide="panel-left" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <nav class="flex md:flex-col gap-1 text-sm flex-wrap">
+      <a href="#overview" class="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-edge"><i data-lucide="activity" class="w-4 h-4"></i><span class="lbl">Overview</span></a>
+      <a href="#alerts" class="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-edge"><i data-lucide="bell" class="w-4 h-4"></i><span class="lbl">Live alerts</span></a>
+      <a href="#blocklist" class="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-edge"><i data-lucide="ban" class="w-4 h-4"></i><span class="lbl">IP blocklist</span></a>
+      <a href="#reports" class="flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-edge"><i data-lucide="file-text" class="w-4 h-4"></i><span class="lbl">Reports</span></a>
+    </nav>
+    <div class="md:mt-auto flex items-center gap-2 text-xs text-slate-400">
+      <span id="live-dot" class="w-2.5 h-2.5 rounded-full bg-neon animate-pulse shrink-0"></span>
+      <span id="live-text" class="lbl">Connecting…</span>
+    </div>
+  </aside>
+
+  <main class="flex-1 min-w-0 p-4 md:p-6 space-y-6">
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-semibold">Security overview</h1>
+        <p class="text-sm text-slate-400">Detections from ingested and simulated logs, refreshed every 5 seconds.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <select id="simMode" class="bg-panel border border-edge rounded-lg px-3 py-2 text-sm">
+          <option value="mixed">Mixed traffic</option>
+          <option value="attack">Attack traffic</option>
+          <option value="normal">Normal traffic</option>
+        </select>
+        <button id="runSim" class="px-4 py-2 rounded-lg text-sm font-medium text-neon border border-neon/40 hover:bg-neon/10">Run Attack Simulation</button>
+        <label class="px-4 py-2 rounded-lg text-sm border border-edge hover:bg-edge cursor-pointer">
+          Upload log file
+          <input id="file" type="file" accept=".log,.txt,.csv" class="hidden">
+        </label>
+      </div>
+    </header>
+
+    <section class="grid grid-cols-2 xl:grid-cols-6 gap-3">
+      <div class="card p-4"><p class="text-xs text-slate-400">Logs processed</p><p id="s-logs" class="mt-2 text-2xl font-mono">0</p></div>
+      <div class="card p-4"><p class="text-xs text-slate-400">Active alerts</p><p id="s-alerts" class="mt-2 text-2xl font-mono">0</p></div>
+      <div class="card p-4"><p class="text-xs text-slate-400">Critical incidents</p><p id="s-critical" class="mt-2 text-2xl font-mono text-red-300">0</p></div>
+      <div class="card p-4"><p class="text-xs text-slate-400">Attacker IPs</p><p id="s-ips" class="mt-2 text-2xl font-mono">0</p></div>
+      <div class="card p-4"><p class="text-xs text-slate-400">Blocked IPs</p><p id="s-blocked" class="mt-2 text-2xl font-mono">0</p></div>
+      <div class="card p-4"><p class="text-xs text-slate-400">System health</p><p id="s-health" class="mt-2 text-2xl font-mono text-neon">—</p></div>
+    </section>
+
+    <section id="overview" class="grid gap-4 lg:grid-cols-3">
+      <div class="card p-4 lg:col-span-2">
+        <h2 class="font-medium mb-3">Activity, last 24 hours</h2>
+        <div class="h-64"><canvas id="timeline"></canvas></div>
+      </div>
+      <div class="card p-4">
+        <h2 class="font-medium mb-3">Attack distribution</h2>
+        <div class="h-64"><canvas id="donut"></canvas></div>
+      </div>
+    </section>
+
+    <section class="grid gap-4 xl:grid-cols-2">
+      <div class="card p-4">
+        <h2 class="font-medium mb-3">Top attacking IPs</h2>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="text-left text-xs text-slate-400"><tr>
+              <th class="py-2 pr-3 font-normal">IP address</th><th class="pr-3 font-normal">Attacks</th>
+              <th class="pr-3 font-normal">Attack type</th><th class="pr-3 font-normal">Origin</th><th class="font-normal">Severity</th>
+            </tr></thead>
+            <tbody id="topips"></tbody>
+          </table>
+        </div>
+      </div>
+      <div id="alerts" class="card p-4">
+        <h2 class="font-medium mb-3">Recent security alerts</h2>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="text-left text-xs text-slate-400"><tr>
+              <th class="py-2 pr-3 font-normal">Severity</th><th class="pr-3 font-normal">Attack type</th>
+              <th class="pr-3 font-normal">Source IP</th><th class="pr-3 font-normal">Last seen (UTC)</th><th class="font-normal">Status</th>
+            </tr></thead>
+            <tbody id="alertRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="detail" class="card p-5 hidden">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="d-title" class="text-lg font-semibold"></h2>
+          <div id="d-sev" class="mt-2"></div>
+        </div>
+        <button id="d-close" class="text-sm text-slate-400 hover:text-slate-200">Close</button>
+      </div>
+      <dl id="d-meta" class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4"></dl>
+      <p id="d-remed" class="mt-4 text-sm text-slate-300"></p>
+      <div class="mt-5 grid gap-6 lg:grid-cols-2">
+        <div>
+          <h3 class="text-sm font-medium mb-2">Raw log evidence</h3>
+          <pre id="d-evidence" class="font-mono text-xs bg-ink border border-edge rounded-lg p-3 max-h-64 overflow-auto whitespace-pre-wrap break-all"></pre>
+          <div class="mt-4 grid gap-3 sm:grid-cols-2">
+            <label class="text-sm">Status
+              <select id="d-status" class="mt-1 w-full bg-ink border border-edge rounded-lg px-2 py-2">
+                <option value="open">Open</option><option value="investigating">Investigating</option>
+                <option value="mitigated">Mitigated</option><option value="false_positive">False Positive</option>
+              </select>
+            </label>
+            <label class="text-sm">Investigation notes
+              <textarea id="d-notes" rows="3" class="mt-1 w-full bg-ink border border-edge rounded-lg px-2 py-2"></textarea>
+            </label>
+          </div>
+          <button id="d-save" class="mt-3 px-4 py-2 rounded-lg text-sm text-cyan-200 border border-cyan-500/40 hover:bg-cyan-500/10">Save changes</button>
+        </div>
+        <div>
+          <h3 class="text-sm font-medium mb-2">Firewall commands</h3>
+          <div id="fw-box" class="space-y-3">
+            <div>
+              <div class="flex justify-between text-xs text-slate-400 mb-1"><span>UFW</span>
+                <button data-copy="fw-ufw" class="hover:text-cyan-300">Copy</button></div>
+              <pre id="fw-ufw" class="font-mono text-xs bg-ink border border-edge rounded-lg p-3 overflow-x-auto"></pre>
+            </div>
+            <div>
+              <div class="flex justify-between text-xs text-slate-400 mb-1"><span>iptables</span>
+                <button data-copy="fw-ipt" class="hover:text-cyan-300">Copy</button></div>
+              <pre id="fw-ipt" class="font-mono text-xs bg-ink border border-edge rounded-lg p-3 overflow-x-auto"></pre>
+            </div>
+            <p class="text-xs text-slate-500">Review these before running them on a host. SentinelSIEM never executes firewall commands.</p>
+          </div>
+          <p id="fw-hint" class="text-sm text-slate-400 hidden">Firewall commands are generated for High and Critical alerts only.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="blocklist" class="card p-4">
+      <h2 class="font-medium mb-3">IP blocklist</h2>
+      <div class="flex flex-wrap gap-3 items-end">
+        <label class="text-sm">IP address
+          <input id="b-ip" placeholder="198.51.100.23" class="block mt-1 bg-ink border border-edge rounded-lg px-3 py-2 font-mono text-sm">
+        </label>
+        <label class="text-sm flex-1 min-w-48">Reason
+          <input id="b-reason" class="block mt-1 w-full bg-ink border border-edge rounded-lg px-3 py-2 text-sm">
+        </label>
+        <label class="text-sm">Attack category
+          <select id="b-cat" class="block mt-1 bg-ink border border-edge rounded-lg px-2 py-2 text-sm">
+            <option>Manual</option><option>SSH Brute Force</option><option>Password Spraying</option>
+            <option>SQL Injection</option><option>Cross-Site Scripting</option><option>Path Traversal</option>
+            <option>Vulnerability Scanning</option>
+          </select>
+        </label>
+        <label class="text-sm">Severity
+          <select id="b-sev" class="block mt-1 bg-ink border border-edge rounded-lg px-2 py-2 text-sm">
+            <option>low</option><option>medium</option><option selected>high</option><option>critical</option>
+          </select>
+        </label>
+        <button id="b-add" class="px-4 py-2 rounded-lg text-sm text-neon border border-neon/40 hover:bg-neon/10">Add to blocklist</button>
+      </div>
+      <div class="overflow-x-auto mt-4">
+        <table class="w-full text-sm">
+          <thead class="text-left text-xs text-slate-400"><tr>
+            <th class="py-2 pr-3 font-normal">IP</th><th class="pr-3 font-normal">Reason</th><th class="pr-3 font-normal">Category</th>
+            <th class="pr-3 font-normal">Added (UTC)</th><th class="pr-3 font-normal">Severity</th><th class="pr-3 font-normal">Status</th><th></th>
+          </tr></thead>
+          <tbody id="blockRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="reports" class="card p-4">
+      <h2 class="font-medium mb-3">Reports and export</h2>
+      <div class="flex flex-wrap gap-3 items-end text-sm">
+        <label>Severity
+          <select id="exp-sev" class="block mt-1 bg-ink border border-edge rounded-lg px-2 py-2">
+            <option value="">All</option><option>critical</option><option>high</option><option>medium</option><option>low</option>
+          </select>
+        </label>
+        <label>From (UTC date)<input id="exp-from" type="date" class="block mt-1 bg-ink border border-edge rounded-lg px-2 py-2"></label>
+        <label>To (UTC date)<input id="exp-to" type="date" class="block mt-1 bg-ink border border-edge rounded-lg px-2 py-2"></label>
+      </div>
+      <div class="mt-4 flex flex-wrap gap-2 text-sm">
+        <a id="x-alerts-json" class="px-3 py-2 rounded-lg border border-edge hover:bg-edge">Alerts · JSON</a>
+        <a id="x-alerts-csv" class="px-3 py-2 rounded-lg border border-edge hover:bg-edge">Alerts · CSV</a>
+        <a id="x-block-json" class="px-3 py-2 rounded-lg border border-edge hover:bg-edge">Blocklist · JSON</a>
+        <a id="x-block-csv" class="px-3 py-2 rounded-lg border border-edge hover:bg-edge">Blocklist · CSV</a>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="hidden fixed bottom-4 right-4 max-w-sm px-4 py-3 rounded-lg text-sm border border-neon/40 bg-panel text-neon"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const SEV = {
+  critical: 'text-red-300 bg-red-500/10 border-red-500/40',
+  high: 'text-orange-300 bg-orange-500/10 border-orange-500/40',
+  medium: 'text-cyan-300 bg-cyan-500/10 border-cyan-500/40',
+};
+const sevBadge = s => `<span class="px-2 py-0.5 rounded border text-xs ${SEV[s] || 'text-slate-300 border-edge'}">${esc(s)}</span>`;
+const simTag = s => s ? ' <span class="px-1.5 py-0.5 rounded text-[10px] font-mono text-neon border border-neon/40">SIMULATED</span>' : '';
+const emptyRow = (n, msg) => `<tr><td colspan="${n}" class="py-6 text-center text-slate-500">${msg}</td></tr>`;
+const charts = {};
+let openId = null;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `Request failed (${res.status})`);
+  return data;
+}
+
+function toast(msg, bad = false) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = `fixed bottom-4 right-4 max-w-sm px-4 py-3 rounded-lg text-sm border bg-panel ${bad ? 'border-red-500/50 text-red-200' : 'border-neon/40 text-neon'}`;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.add('hidden'), 4000);
+}
+
+function initCharts() {
+  const axis = { ticks: { color: '#7A8BA8' }, grid: { color: '#1C2A42' } };
+  charts.timeline = new Chart($('timeline'), {
+    type: 'line',
+    data: { labels: [], datasets: [
+      { label: 'Normal traffic', data: [], borderColor: '#22D3EE', pointRadius: 0, tension: .3 },
+      { label: 'Suspicious', data: [], borderColor: '#FB923C', pointRadius: 0, tension: .3 },
+    ] },
+    options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      scales: { x: axis, y: { ...axis, beginAtZero: true } },
+      plugins: { legend: { labels: { color: '#D6E2F5' } } } },
+  });
+  charts.donut = new Chart($('donut'), {
+    type: 'doughnut',
+    data: { labels: [], datasets: [{ data: [], borderColor: '#0D1525',
+      backgroundColor: ['#60A5FA', '#A78BFA', '#F43F5E', '#FB923C', '#3DFFA0', '#22D3EE'] }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { color: '#D6E2F5' } } } },
+  });
+}
+
+function renderStats(m) {
+  const t = m.totals;
+  $('s-logs').textContent = t.logs.toLocaleString();
+  $('s-alerts').textContent = t.active_alerts;
+  $('s-critical').textContent = t.critical;
+  $('s-ips').textContent = t.unique_ips;
+  $('s-blocked').textContent = t.blocked;
+  $('s-health').textContent = m.health;
+}
+
+function renderCharts(m) {
+  const tl = charts.timeline;
+  tl.data.labels = m.timeline.labels;
+  tl.data.datasets[0].data = m.timeline.normal;
+  tl.data.datasets[1].data = m.timeline.suspicious;
+  tl.update('none');
+  charts.donut.data.labels = m.distribution.labels;
+  charts.donut.data.datasets[0].data = m.distribution.counts;
+  charts.donut.update('none');
+}
+
+function renderTopIps(rows) {
+  $('topips').innerHTML = rows.length ? rows.map(r => `
+    <tr class="border-t border-edge/60">
+      <td class="py-2 pr-3 font-mono text-xs">${esc(r.source_ip)}</td>
+      <td class="pr-3">${esc(r.attack_count)}</td>
+      <td class="pr-3">${esc(r.attack_type)}</td>
+      <td class="pr-3 text-slate-400">${esc(r.location)}</td>
+      <td>${sevBadge(r.severity)}</td>
+    </tr>`).join('') : emptyRow(5, 'No attacks detected yet. Run a simulation to populate this table.');
+}
+
+function renderAlerts(list) {
+  $('alertRows').innerHTML = list.length ? list.map(a => `
+    <tr data-id="${a.id}" class="cursor-pointer hover:bg-edge/40 border-t border-edge/60">
+      <td class="py-2 pr-3">${sevBadge(a.severity)}</td>
+      <td class="pr-3">${esc(a.category)}${simTag(a.simulated)}</td>
+      <td class="pr-3 font-mono text-xs">${esc(a.source_ip)}</td>
+      <td class="pr-3 font-mono text-xs text-slate-400">${esc(a.last_seen)}</td>
+      <td>${esc(a.status)}</td>
+    </tr>`).join('') : emptyRow(5, 'No alerts yet.');
+}
+
+function renderBlocklist(rows) {
+  $('blockRows').innerHTML = rows.length ? rows.map(b => `
+    <tr class="border-t border-edge/60">
+      <td class="py-2 pr-3 font-mono text-xs">${esc(b.ip)}</td>
+      <td class="pr-3">${esc(b.reason)}</td>
+      <td class="pr-3">${esc(b.category)}</td>
+      <td class="pr-3 font-mono text-xs text-slate-400">${esc(b.added_at)}</td>
+      <td class="pr-3">${sevBadge(b.severity)}</td>
+      <td class="pr-3">${esc(b.status)}</td>
+      <td><button data-del="${b.id}" class="text-xs text-red-300 hover:underline">Remove</button></td>
+    </tr>`).join('') : emptyRow(7, 'No blocked IPs. Add one above or block an alert source.');
+}
+
+async function openAlert(id) {
+  try {
+    const a = await api(`/api/alerts/${id}`);
+    openId = id;
+    $('d-title').textContent = `INC-${a.id} · ${a.category} · ${a.source_ip}`;
+    $('d-sev').innerHTML = sevBadge(a.severity);
+    const fields = [
+      ['Attacker IP', a.source_ip], ['MITRE ATT&CK', `${a.mitre_id} · ${a.mitre_name}`],
+      ['Confidence', `${a.confidence}%`], ['Events', a.event_count],
+      ['First seen (UTC)', a.first_seen], ['Last seen (UTC)', a.last_seen],
+      ['Origin', a.location], ['Simulated', a.simulated ? 'Yes' : 'No'],
+    ];
+    $('d-meta').innerHTML = fields.map(([k, v]) =>
+      `<div><dt class="text-xs text-slate-400">${k}</dt><dd class="font-mono text-sm break-all">${esc(v)}</dd></div>`).join('');
+    $('d-remed').textContent = `Suggested remediation: ${a.remediation}`;
+    $('d-evidence').textContent = a.evidence.map(e => e.raw).join('\n') || 'No raw evidence found for this window.';
+    $('d-status').value = a.status;
+    $('d-notes').value = a.notes || '';
+    $('fw-box').classList.toggle('hidden', !a.firewall);
+    $('fw-hint').classList.toggle('hidden', !!a.firewall);
+    if (a.firewall) {
+      $('fw-ufw').textContent = a.firewall.ufw;
+      $('fw-ipt').textContent = a.firewall.iptables;
+    }
+    $('detail').classList.remove('hidden');
+    $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function saveAlert() {
+  if (!openId) return;
+  try {
+    await api(`/api/alerts/${openId}`, { method: 'PATCH',
+      body: JSON.stringify({ status: $('d-status').value, notes: $('d-notes').value }) });
+    toast('Changes saved.');
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function addBlock() {
+  try {
+    await api('/api/blocklist', { method: 'POST', body: JSON.stringify({
+      ip: $('b-ip').value.trim(), reason: $('b-reason').value.trim(),
+      category: $('b-cat').value, severity: $('b-sev').value }) });
+    $('b-ip').value = '';
+    $('b-reason').value = '';
+    toast('IP added to blocklist.');
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function runSimulation() {
+  const btn = $('runSim');
+  btn.disabled = true;
+  btn.textContent = 'Simulating…';
+  try {
+    const r = await api('/api/simulation/run', { method: 'POST', body: JSON.stringify({ mode: $('simMode').value }) });
+    toast(`SIMULATED: ${r.generated} events processed, ${r.alerts_created} new alerts.`);
+    await refresh();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Run Attack Simulation';
+  }
+}
+
+function updateExports() {
+  const sev = $('exp-sev').value ? `&severity=${encodeURIComponent($('exp-sev').value)}` : '';
+  const from = $('exp-from').value ? `&start=${$('exp-from').value}` : '';
+  const to = $('exp-to').value ? `&end=${$('exp-to').value}` : '';
+  const links = [['x-alerts-json', 'alerts', 'json'], ['x-alerts-csv', 'alerts', 'csv'],
+                 ['x-block-json', 'blocklist', 'json'], ['x-block-csv', 'blocklist', 'csv']];
+  for (const [id, ds, fmt] of links) {
+    $(id).href = `/api/reports/export?dataset=${ds}&format=${fmt}${sev}${from}${to}`;
+  }
+}
+
+async function refresh() {
+  try {
+    const [m, alerts, blocks] = await Promise.all([api('/api/metrics'), api('/api/alerts?limit=100'), api('/api/blocklist')]);
+    renderStats(m);
+    renderCharts(m);
+    renderTopIps(m.top_ips);
+    renderAlerts(alerts);
+    renderBlocklist(blocks);
+    $('live-dot').className = 'w-2.5 h-2.5 rounded-full bg-neon animate-pulse shrink-0';
+    $('live-text').textContent = `Live · ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    $('live-dot').className = 'w-2.5 h-2.5 rounded-full bg-red-500 shrink-0';
+    $('live-text').textContent = 'Backend unreachable';
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  lucide.createIcons();
+  initCharts();
+  refresh();
+  setInterval(refresh, 5000);
+  updateExports();
+});
+$('alertRows').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-id]');
+  if (tr) openAlert(tr.dataset.id);
+});
+document.addEventListener('click', async e => {
+  const copy = e.target.closest('[data-copy]');
+  if (copy) {
+    navigator.clipboard.writeText($(copy.dataset.copy).textContent)
+      .then(() => toast('Command copied. Review it before running.'));
+    return;
+  }
+  const del = e.target.closest('[data-del]');
+  if (del) {
+    try {
+      await api(`/api/blocklist/${del.dataset.del}`, { method: 'DELETE' });
+      toast('IP removed from blocklist.');
+      refresh();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+});
+$('d-save').addEventListener('click', saveAlert);
+$('d-close').addEventListener('click', () => $('detail').classList.add('hidden'));
+$('b-add').addEventListener('click', addBlock);
+$('runSim').addEventListener('click', runSimulation);
+$('toggleNav').addEventListener('click', () => $('sidebar').classList.toggle('collapsed'));
+['exp-sev', 'exp-from', 'exp-to'].forEach(id => $(id).addEventListener('change', updateExports));
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const fd = new FormData();
+  fd.append('file', f);
+  try {
+    const res = await fetch('/api/logs/upload', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Upload failed.');
+    toast(`${data.accepted} events parsed, ${data.skipped} skipped, ${data.alerts_created} new alerts.`);
+    refresh();
+  } catch (err) {
+    toast(err.message, true);
+  }
+  e.target.value = '';
+});
+</script>
+</body>
+</html>
